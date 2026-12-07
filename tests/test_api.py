@@ -413,14 +413,13 @@ def test_export_preserves_relative_tar_symlink_targets(
 
 
 @pytest.mark.parametrize("linkname", ["../outside.bin", "demo/../../outside.bin"])
-@pytest.mark.parametrize("link_type", [tarfile.LNKTYPE, tarfile.SYMTYPE])
-def test_export_rejects_tar_links_outside_destination(tmp_path, linkname, link_type) -> None:
+def test_export_rejects_tar_hardlinks_outside_destination(tmp_path, linkname) -> None:
     outside = tmp_path / "outside.bin"
     outside.write_bytes(b"outside")
     artifact = tmp_path / "demo.tar.gz"
     with tarfile.open(artifact, "w:gz") as archive:
         link = tarfile.TarInfo("demo/alias.bin")
-        link.type = link_type
+        link.type = tarfile.LNKTYPE
         link.linkname = linkname
         archive.addfile(link)
 
@@ -431,6 +430,33 @@ def test_export_rejects_tar_links_outside_destination(tmp_path, linkname, link_t
 
     assert not (output / "old" / "alias.bin").exists()
     assert outside.read_bytes() == b"outside"
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_export_skips_unsafe_tar_symlinks_and_keeps_source(tmp_path, absolute) -> None:
+    artifact = tmp_path / "demo.tar.gz"
+    target = str(tmp_path / "pytest.toml") if absolute else "../pytest.toml"
+    source = b"answer = 42\n"
+    with tarfile.open(artifact, "w:gz") as archive:
+        link = tarfile.TarInfo("demo/pytest.toml")
+        link.type = tarfile.SYMTYPE
+        link.linkname = target
+        archive.addfile(link)
+        info = tarfile.TarInfo("demo/source.py")
+        info.size = len(source)
+        archive.addfile(info, io.BytesIO(source))
+
+    result = api.export(str(artifact), str(artifact), output=tmp_path / "export")
+
+    assert result.old_dir is not None
+    prompt = result.prompt.read_text()
+    for directory in (result.old_dir, result.new_dir):
+        assert (directory / "source.py").read_bytes() == source
+        link_path = directory / "pytest.toml"
+        assert not link_path.exists()
+        assert not link_path.is_symlink()
+        assert f"'{directory.name}/pytest.toml' -> {target!r}" in prompt
+    assert result.skipped_symlink_count == 2
 
 
 class _RemoteArtifact:

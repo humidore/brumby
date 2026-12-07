@@ -135,7 +135,7 @@ class FinderInfo:
 
 @dataclass(frozen=True)
 class ExportResult:
-    """Name the files and labels produced for an offline review."""
+    """Describe the files, labels, and omissions for an offline review."""
 
     output: Path
     old: ReleaseRef | None
@@ -143,6 +143,7 @@ class ExportResult:
     old_dir: Path | None
     new_dir: Path
     prompt: Path
+    skipped_symlink_count: int = 0
 
 
 _EXPORT_PROMPT = """\
@@ -471,7 +472,7 @@ def _safe_member_target(dest: Path, name: str) -> Path:
     return target
 
 
-def _extract_artifact(artifact: Any, dest: Path) -> None:
+def _extract_artifact(artifact: Any, dest: Path) -> list[str]:
     dest.mkdir(parents=True, exist_ok=True)
     archive = _open_archive(artifact)
     try:
@@ -490,8 +491,20 @@ def _extract_artifact(artifact: Any, dest: Path) -> None:
                 if member.issym():
                     # Windows symlinks need native separators even for tar paths.
                     member.linkname = member.linkname.replace("/", os.sep)
-            archive.extractall(dest, members=members, filter="data")
-            return
+            skipped_symlinks: list[str] = []
+
+            def filter_member(member: tarfile.TarInfo, destination: str) -> tarfile.TarInfo | None:
+                try:
+                    return tarfile.data_filter(member, destination)
+                except (tarfile.AbsoluteLinkError, tarfile.LinkOutsideDestinationError):
+                    if not member.issym():
+                        raise
+                    name = f"{dest.name}/{member.name}"
+                    skipped_symlinks.append(f"{name!r} -> {member.linkname!r}")
+                    return None
+
+            archive.extractall(dest, members=members, filter=filter_member)
+            return skipped_symlinks
         names = archive.namelist()
         top = _common_top_level(names)
         prefix = top + "/" if top is not None else ""
@@ -506,6 +519,7 @@ def _extract_artifact(artifact: Any, dest: Path) -> None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(info) as source, target.open("wb") as destination:
                     destination.write(source.read())
+        return []
     finally:
         archive.close()
 
@@ -573,16 +587,22 @@ def export(
 
     old_dir = target / "old" if old_artifact is not None else None
     new_dir = target / "new"
-    if old_dir is not None:
-        _extract_artifact(old_artifact, old_dir)
-    _extract_artifact(new_artifact, new_dir)
+    skipped_symlinks = _extract_artifact(old_artifact, old_dir) if old_dir is not None else []
+    skipped_symlinks.extend(_extract_artifact(new_artifact, new_dir))
     prompt = target / "PROMPT.md"
-    prompt.write_text(
+    prompt_text = (
         _EXPORT_PROMPT.format(old=old_ref.label, new=new_ref.label)
         if old_ref is not None
         else _EXPORT_SINGLE_PROMPT.format(new=new_ref.label)
     )
-    return ExportResult(target, old_ref, new_ref, old_dir, new_dir, prompt)
+    if skipped_symlinks:
+        prompt_text += "\nSkipped unsafe symlinks from the archives (path and target):\n\n"
+        prompt_text += "".join(f"    {link}\n" for link in skipped_symlinks)
+    prompt.write_text(prompt_text)
+    return ExportResult(
+        target, old_ref, new_ref, old_dir, new_dir, prompt,
+        skipped_symlink_count=len(skipped_symlinks),
+    )
 
 
 __all__ = [

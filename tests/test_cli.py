@@ -239,7 +239,10 @@ def test_assess_scan_skip_uses_local_filename(monkeypatch, capsys, tmp_path) -> 
     assert capsys.readouterr().out.startswith("demo.whl")
 
 
-def test_export_prints_returned_paths_and_passes_config(monkeypatch, capsys, tmp_path) -> None:
+@pytest.mark.parametrize("skipped_symlink_count", [0, 2])
+def test_export_prints_returned_paths_and_passes_config(
+    monkeypatch, capsys, tmp_path, skipped_symlink_count
+) -> None:
     config = {"finders": {}}
     monkeypatch.setattr(cli, "load_config", lambda path: config)
     recorded = {}
@@ -253,15 +256,21 @@ def test_export_prints_returned_paths_and_passes_config(monkeypatch, capsys, tmp
             tmp_path / "export/old",
             tmp_path / "export/new",
             tmp_path / "export/PROMPT.md",
+            skipped_symlink_count=skipped_symlink_count,
         )
 
     monkeypatch.setattr(api, "export", fake_export)
 
     assert cli.cmd_export(_args(other="other.whl", output=str(tmp_path / "export"))) == 0
-    out = capsys.readouterr().out
+    out, err = capsys.readouterr()
     assert f"Exported to {tmp_path / 'export'}" in out
     assert "old:    demo 1.0  -> old/" in out
     assert "new:    demo 2.0  -> new/" in out
+    if skipped_symlink_count:
+        assert "warning: skipped 2 unsafe symlink(s)" in err
+        assert str(tmp_path / "export/PROMPT.md") in err
+    else:
+        assert not err
     assert recorded["config"] is config
 
 

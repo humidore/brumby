@@ -142,6 +142,12 @@ def cmd_export(args: argparse.Namespace) -> int:
         print(f"  old:    {result.old.label}  -> old/")
     print(f"  new:    {result.new.label}  -> new/")
     print("  prompt: PROMPT.md")
+    if result.skipped_symlink_count:
+        print(
+            f"warning: skipped {result.skipped_symlink_count} unsafe symlink(s). "
+            f"See {result.prompt} for details.",
+            file=sys.stderr,
+        )
     return 0
 
 
