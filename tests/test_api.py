@@ -450,12 +450,13 @@ def test_export_skips_unsafe_tar_symlinks_and_keeps_source(tmp_path, absolute) -
 
     assert result.old_dir is not None
     prompt = result.prompt.read_text()
+    expected_target = str(Path(target))
     for directory in (result.old_dir, result.new_dir):
         assert (directory / "source.py").read_bytes() == source
         link_path = directory / "pytest.toml"
         assert not link_path.exists()
         assert not link_path.is_symlink()
-        assert f"'{directory.name}/pytest.toml' -> {target!r}" in prompt
+        assert f"'{directory.name}/pytest.toml' -> {expected_target!r}" in prompt
     assert result.skipped_symlink_count == 2
 
 
